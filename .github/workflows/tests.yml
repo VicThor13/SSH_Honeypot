@@ -1,0 +1,36 @@
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt pip-audit
+      - run: python -m unittest discover tests
+      - run: pip-audit -r requirements.txt
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ssh-honeypot .
+      - name: Try to log in to the container
+        run: |
+          sudo apt-get install -y sshpass
+          docker run -d -p 2222:2222 --name my-honeypot ssh-honeypot
+          sleep 5
+          if sshpass -p hunter2 ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PubkeyAuthentication=no root@localhost true; then
+            echo "Login accepted: this must never happen"; exit 1
+          fi
+          docker logs my-honeypot
+          docker logs my-honeypot 2>&1 | grep "Utilisateur: root, Mot de passe: hunter2"
+          test "$(docker exec my-honeypot id -un)" = appuser
