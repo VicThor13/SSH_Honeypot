@@ -10,9 +10,17 @@ PORT = 2222
 HOST = '0.0.0.0'
 DISCORD_WEBHOOK_URL = os.environ.get('DISCORD_WEBHOOK_URL', '')
 HOST_KEY_PATH = 'server.key'
+MAX_FIELD_LENGTH = 200  # Discord refuse les messages de plus de 2000 caractères
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+def clean(value):
+    """Rend une valeur fournie par l'attaquant affichable sans risque."""
+    value = ''.join(ch if ch.isprintable() else '?' for ch in value).replace('`', "'")
+    if len(value) > MAX_FIELD_LENGTH:
+        return f"{value[:MAX_FIELD_LENGTH]}... ({len(value)} caractères)"
+    return value
 
 def send_to_discord(ip, username, password):
     """Envoie les informations de connexion à un webhook Discord."""
@@ -21,6 +29,7 @@ def send_to_discord(ip, username, password):
         return
 
     data = {
+        "allowed_mentions": {"parse": []},  # Un attaquant ne doit pas pouvoir notifier @everyone
         "content": f"🚨 **Tentative de connexion SSH détectée (Honeypot) !** 🚨\n"
                    f"**IP Source**: `{ip}`\n"
                    f"**Utilisateur testé**: `{username}`\n"
@@ -50,6 +59,7 @@ class SSHServer(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         """Gère les tentatives d'authentification par mot de passe."""
+        username, password = clean(username), clean(password)
         logging.info(f"Tentative depuis {self.client_ip} - Utilisateur: {username}, Mot de passe: {password}")
         
         # Déclenche l'envoi de l'alerte de manière asynchrone pour ne pas bloquer
@@ -61,7 +71,14 @@ class SSHServer(paramiko.ServerInterface):
     def get_allowed_auths(self, username):
         return 'password'
 
-def handle_connection(client_socket, addr):
+def load_host_key():
+    """Charge la clé hôte, ou la génère au premier démarrage."""
+    if not os.path.exists(HOST_KEY_PATH):
+        logging.info("Génération de la clé hôte RSA...")
+        paramiko.RSAKey.generate(2048).write_private_key_file(HOST_KEY_PATH)
+    return paramiko.RSAKey(filename=HOST_KEY_PATH)
+
+def handle_connection(client_socket, addr, key):
     """Gère une connexion cliente individuelle dans un thread."""
     client_ip = addr[0]
     logging.info(f"Nouvelle connexion entrante de {client_ip}:{addr[1]}")
@@ -69,14 +86,6 @@ def handle_connection(client_socket, addr):
     try:
         transport = paramiko.Transport(client_socket)
         
-        # Génère une clé RSA si elle n'existe pas déjà
-        if not os.path.exists(HOST_KEY_PATH):
-            logging.info("Génération de la clé hôte RSA...")
-            key = paramiko.RSAKey.generate(2048)
-            key.write_private_key_file(HOST_KEY_PATH)
-        else:
-            key = paramiko.RSAKey(filename=HOST_KEY_PATH)
-            
         transport.add_server_key(key)
         
         server = SSHServer(client_ip)
@@ -107,6 +116,7 @@ def handle_connection(client_socket, addr):
 
 def main():
     """Démarre le serveur honeypot SSH."""
+    key = load_host_key()  # Avant toute connexion, pour éviter deux générations simultanées
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -117,7 +127,7 @@ def main():
         while True:
             client_socket, addr = sock.accept()
             # Lance un nouveau thread pour chaque connexion pour gérer le multi-threading
-            client_thread = threading.Thread(target=handle_connection, args=(client_socket, addr))
+            client_thread = threading.Thread(target=handle_connection, args=(client_socket, addr, key))
             client_thread.daemon = True
             client_thread.start()
             

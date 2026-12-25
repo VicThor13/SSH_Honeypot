@@ -44,6 +44,19 @@ ssh root@localhost -p 2222
 ```
 Enter any random password. The connection will be rejected, and you will instantly receive an alert on Discord with the tested credentials!
 
+## Automated tests
+
+```bash
+pip install -r requirements.txt
+python -m unittest discover tests
+```
+The tests open real SSH connections to the honeypot and check the alerts against a fake local webhook.
+
+## Known limits
+
+- Discord limits how many messages a webhook can send. During a fast brute-force attack, some alerts are lost: the container logs (`docker logs my-honeypot`) stay complete.
+- The logs contain the passwords that were tried. Treat them as sensitive.
+
 ## Disclaimer
 
 This project is intended for defensive security monitoring, threat intelligence, and educational purposes only. Do not deploy honeypots on networks where you do not have explicit authorization.
